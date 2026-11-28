@@ -267,14 +267,20 @@ static int read_limits(void)
     return 0;
 }
 
-static int set_limit(uint8_t percent)
+static int set_limits(uint8_t bclm, uint8_t bfcl)
 {
-    const char *keys[] = { "BCLM", "BFCL" };
+    struct smc_key {
+        const char *name;
+        uint8_t value;
+    } keys[] = {
+        { "BCLM", bclm },
+        { "BFCL", bfcl },
+    };
 
     for (size_t i = 0; i < ARRAY_SIZE(keys); i++) {
-        int ret = smc_write_ui8(keys[i], percent);
+        int ret = smc_write_ui8(keys[i].name, keys[i].value);
         if (ret) {
-            fprintf(stderr, "Failed to write %s: %s\n", keys[i],
+            fprintf(stderr, "Failed to write %s: %s\n", keys[i].name,
                     strerror(-ret));
             return ret;
         }
@@ -288,7 +294,7 @@ static void usage(FILE *out, const char *argv0)
     fprintf(out,
             "Usage:\n"
             "  %s read\n"
-            "  %s set <20-100>\n"
+            "  %s set <20-100> [bfcl]   (BFCL, the LED threshold, defaults to BCLM-5)\n"
             "  %s reset\n\n"
             "Examples:\n"
             "  sudo %s read\n"
@@ -324,17 +330,23 @@ int main(int argc, char **argv)
             return 1;
         ret = read_limits();
     } else if (strcmp(argv[1], "set") == 0) {
-        int percent;
-        if (argc != 3) {
+        int percent, bfcl;
+        if (argc != 3 && argc != 4) {
             usage(stderr, argv[0]);
             return 2;
         }
         percent = parse_percent(argv[2]);
         if (percent < 0)
             return 2;
+        /* BFCL is where the MagSafe LED turns green. The factory value is 95
+         * with BCLM 100; bclm (macOS) writes BCLM-5, charge-limiter found it
+         * must be at least BCLM-1 or the LED stays orange. */
+        bfcl = argc == 4 ? parse_percent(argv[3]) : percent - 5;
+        if (bfcl < 0)
+            return 2;
         if (acquire_io() != 0)
             return 1;
-        ret = set_limit((uint8_t)percent);
+        ret = set_limits((uint8_t)percent, (uint8_t)bfcl);
     } else if (strcmp(argv[1], "reset") == 0) {
         if (argc != 2) {
             usage(stderr, argv[0]);
@@ -342,7 +354,7 @@ int main(int argc, char **argv)
         }
         if (acquire_io() != 0)
             return 1;
-        ret = set_limit(100);
+        ret = set_limits(100, 95);
     } else {
         usage(stderr, argv[0]);
         return 2;
